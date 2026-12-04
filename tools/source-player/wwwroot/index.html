@@ -16,9 +16,9 @@
   #status.failed { border-color: #ff7777; color: #ffd2d2; }
   #start-original-audio { padding: 12px 20px; margin: 8px 0; font: inherit; cursor: pointer; }
   .view-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
-  .view-controls button { padding: 6px 10px; font: inherit; font-size: .8rem; color: inherit; background: #202a37; border: 1px solid #8397b1; border-radius: 4px; cursor: pointer; }
+  .view-controls :is(button, a) { padding: 6px 10px; font: inherit; font-size: .8rem; color: inherit; background: #202a37; border: 1px solid #8397b1; border-radius: 4px; cursor: pointer; }
   .view-controls button:disabled { opacity: .6; cursor: default; }
-  .view-controls button:focus-visible { outline: 2px solid #bdcedf; outline-offset: 2px; }
+  .view-controls :is(button, a):focus-visible { outline: 2px solid #bdcedf; outline-offset: 2px; }
   #game-view-message { font-size: .8rem; max-width: 44ch; }
   #game-view-message:empty { display: none; }
   .stage { width: min(100%, calc((100vh - 220px) * 4 / 3)); margin: auto; }
@@ -77,6 +77,7 @@
 <div class="view-controls" role="group" aria-label="Game view controls">
   <button id="game-view-toggle" type="button" aria-controls="game-viewport" aria-pressed="false" disabled>Game-only</button>
   <button id="game-fullscreen" type="button" aria-controls="game-viewport" aria-pressed="false" disabled>Fullscreen</button>
+  <a id="game-portal" href="/">Portal</a>
   <span id="game-view-message" role="status">Game view controls unlock when the game is ready.</span>
 </div>
 <div class="stage">

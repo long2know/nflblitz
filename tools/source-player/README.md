@@ -11,6 +11,9 @@ message without disabling Game-only. Resource/audio startup stays outside game v
 Interactive pregame may enter before gameplay's qualified Ready flag; its diagnostic
 banner remains visible, and that qualification flag is never changed by the controls.
 Startup/audio unlock and errors remain visible.
+**Portal** is a regular navigation link beside these controls, including before
+Start. It defaults to the current origin's `/`, not the game's mount path.
+See the [container instructions](deploy/README.md#runtime-portal_url) to override it.
 
 There are no new game-key shortcuts. The canvas is refocused after view changes;
 all cabinet bindings and the existing Enter, restart and pause behavior are retained.

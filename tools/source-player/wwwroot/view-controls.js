@@ -1,7 +1,50 @@
+function isUsablePortalUrl(portalUrl, location) {
+  if (typeof portalUrl !== 'string' || /[^!-~]|\\/.test(portalUrl)) return false;
+  const rootRelative = /^\/(?!\/)/.test(portalUrl);
+  if (!rootRelative && !/^https?:\/\/[^/?#]/i.test(portalUrl)) return false;
+  let destination;
+  try {
+    destination = new URL(portalUrl, location.href);
+  } catch {
+    return false;
+  }
+  return ['http:', 'https:'].includes(destination.protocol) && !destination.username && !destination.password &&
+    (!rootRelative || destination.origin === location.origin);
+}
+
+async function configurePortal(portal, window) {
+  const warn = detail => window.console.warn(`Portal configuration ${detail}; keeping the default link.`);
+  let response;
+  try {
+    response = await window.fetch('./runtime-config.json', { cache: 'no-store', redirect: 'error' });
+  } catch {
+    warn('request failed');
+    return;
+  }
+  if (!response.ok) {
+    if (response.status !== 404) warn(`request returned HTTP ${response.status}`);
+    return;
+  }
+  let config;
+  try {
+    config = await response.json();
+  } catch {
+    warn('response could not be read as JSON');
+    return;
+  }
+  const portalUrl = config?.portalUrl;
+  if (!isUsablePortalUrl(portalUrl, window.location)) {
+    warn('does not contain a usable portalUrl');
+    return;
+  }
+  portal.setAttribute('href', portalUrl);
+}
+
 export function installViewControls(document = globalThis.document) {
   const window = document.defaultView;
   const viewport = document.querySelector('#game-viewport'), canvas = document.querySelector('#game');
   const toggle = document.querySelector('#game-view-toggle'), fullscreen = document.querySelector('#game-fullscreen');
+  const portal = document.querySelector('#game-portal'), controls = [toggle, fullscreen, portal];
   const status = document.querySelector('#status'), message = document.querySelector('#game-view-message');
   let available = false, gameOnly = false, wanted = false, native = false, pending = false, exiting = false;
   let scroll, statusClass;
@@ -94,16 +137,18 @@ export function installViewControls(document = globalThis.document) {
   const fullscreenError = () => {
     if (!message.textContent) tell('Could not change fullscreen. Game-only remains available.');
   };
-  const buttonKey = event => {
-    // Let native button activation work without sending Enter to the cabinet's window listener.
-    if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.code === 'Space') event.stopPropagation();
+  const controlKey = event => {
+    // Let native link and button activation work without sending Enter to the cabinet.
+    if (event.code === 'Enter' || event.code === 'NumpadEnter' ||
+        (event.code === 'Space' && event.currentTarget !== portal)) event.stopPropagation();
   };
   toggle.addEventListener('click', changeView);
   fullscreen.addEventListener('click', changeFullscreen);
-  for (const button of [toggle, fullscreen]) {
-    button.addEventListener('keydown', buttonKey);
-    button.addEventListener('keyup', buttonKey);
+  for (const control of controls) {
+    control.addEventListener('keydown', controlKey);
+    control.addEventListener('keyup', controlKey);
   }
+  void configurePortal(portal, window);
   document.addEventListener('fullscreenchange', syncFullscreen);
   document.addEventListener('fullscreenerror', fullscreenError);
   const observer = new window.MutationObserver(syncReady);
@@ -113,9 +158,9 @@ export function installViewControls(document = globalThis.document) {
     observer.disconnect();
     toggle.removeEventListener('click', changeView);
     fullscreen.removeEventListener('click', changeFullscreen);
-    for (const button of [toggle, fullscreen]) {
-      button.removeEventListener('keydown', buttonKey);
-      button.removeEventListener('keyup', buttonKey);
+    for (const control of controls) {
+      control.removeEventListener('keydown', controlKey);
+      control.removeEventListener('keyup', controlKey);
     }
     document.removeEventListener('fullscreenchange', syncFullscreen);
     document.removeEventListener('fullscreenerror', fullscreenError);
