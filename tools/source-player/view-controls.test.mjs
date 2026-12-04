@@ -19,12 +19,19 @@ class Element extends EventTarget {
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
 }
 
-function fixture() {
-  const document = new EventTarget(), requests = [], exits = [];
+function fixture(portalResponse = { ok: false, status: 404 }) {
+  const document = new EventTarget(), requests = [], exits = [], fetches = [], warnings = [];
   let observer;
   document.defaultView = {
     scrollX: 0, scrollY: 180,
     scrollTo(x, y) { this.scrollX = x; this.scrollY = y; },
+    location: new URL('https://games.example.invalid/nflblitz/?test=1'),
+    console: { warn: (...args) => warnings.push(args) },
+    async fetch(path, options) {
+      fetches.push({ url: new URL(path, this.location).href, options });
+      if (portalResponse instanceof Error) throw portalResponse;
+      return portalResponse;
+    },
     MutationObserver: class {
       constructor(callback) { observer = this; this.callback = callback; }
       observe(element, options) { this.element = element; this.options = options; }
@@ -32,8 +39,9 @@ function fixture() {
     },
   };
   document.documentElement = new Element(document);
-  const ids = ['game-viewport', 'game', 'game-view-toggle', 'game-fullscreen', 'status', 'game-view-message'];
+  const ids = ['game-viewport', 'game', 'game-view-toggle', 'game-fullscreen', 'game-portal', 'status', 'game-view-message'];
   const elements = Object.fromEntries(ids.map(id => [id, new Element(document)]));
+  elements['game-portal'].setAttribute('href', '/');
   document.querySelector = selector => elements[selector.slice(1)];
   document.fullscreenEnabled = true; document.fullscreenElement = null;
   const actualFullscreen = value => {
@@ -52,7 +60,7 @@ function fixture() {
   };
   const dispose = installViewControls(document);
   return {
-    document, elements, requests, exits, dispose, actualFullscreen,
+    document, elements, requests, exits, fetches, warnings, dispose, actualFullscreen,
     ready(value = true) {
       elements.status.classList.toggle('ready', value);
       observer.callback();
@@ -187,19 +195,74 @@ test('a later loader failure restores the diagnostic page, including native full
   assert.equal(f.elements['game-view-toggle'].disabled, true);
 });
 
-test('only focused button activation is isolated; F/R/Escape and cabinet keys are not view shortcuts', () => {
+test('only focused control activation is isolated; F/R/Escape and cabinet keys are not view shortcuts', () => {
   const f = fixture();
-  for (const target of [f.elements['game-view-toggle'], f.elements['game-fullscreen']]) {
+  for (const id of ['game-view-toggle', 'game-fullscreen', 'game-portal']) {
     for (const code of ['Enter', 'NumpadEnter', 'Space', 'KeyF', 'KeyR', 'Escape', 'KeyB', 'KeyX']) {
       for (const type of ['keydown', 'keyup']) {
         const event = new Event(type, { cancelable: true });
         Object.defineProperty(event, 'code', { value: code });
-        target.dispatchEvent(event);
-        assert.equal(event.defaultPrevented, false, 'Native button behavior must remain intact.');
-        assert.equal(event.cancelBubble, ['Enter', 'NumpadEnter', 'Space'].includes(code), `${type} ${code}`);
+        f.elements[id].dispatchEvent(event);
+        assert.equal(event.defaultPrevented, false, 'Native control behavior must remain intact.');
+        assert.equal(event.cancelBubble, ['Enter', 'NumpadEnter'].includes(code) ||
+          (code === 'Space' && id !== 'game-portal'), `${id} ${type} ${code}`);
       }
     }
   }
   assert.equal(f.inView(), false);
   assert.deepEqual(f.requests, []);
+});
+
+test('Portal loads config under the game prefix without waiting for Ready or changing URL delimiters', async () => {
+  for (const portalUrl of ['/catalog?from=a%2Fb&empty=#arcade',
+    'https://portal.example.invalid/catalog?q="$game"&from=blitz#arcade']) {
+    const f = fixture({ ok: true, json: async () => ({ portalUrl }) });
+    const link = f.elements['game-portal'];
+    assert.equal(link.getAttribute('href'), '/');
+    await settle();
+    assert.deepEqual(f.fetches, [{
+      url: 'https://games.example.invalid/nflblitz/runtime-config.json',
+      options: { cache: 'no-store', redirect: 'error' },
+    }]);
+    assert.equal(f.elements['game-view-toggle'].disabled, true);
+    assert.equal(link.getAttribute('href'), portalUrl);
+    assert.deepEqual(f.warnings, []);
+    f.ready(); f.toggle();
+    assert.equal(f.inView(), true);
+    assert.equal(link.getAttribute('href'), portalUrl);
+  }
+});
+
+test('a static preview 404 keeps the origin-root Portal link without warnings', async () => {
+  const f = fixture();
+  await settle();
+  const href = f.elements['game-portal'].getAttribute('href');
+  assert.equal(new URL(href, f.document.defaultView.location).href, 'https://games.example.invalid/');
+  assert.deepEqual(f.warnings, []);
+});
+
+test('failed or unusable Portal config warns without leaking the destination and leaves controls usable', async () => {
+  const marker = 'must-not-log-portal-url';
+  const cases = [
+    [{ ok: false, status: 503 }, /HTTP 503/],
+    [new TypeError(`Fetch failed: https://example.invalid/${marker}`), /request failed/],
+    [{ ok: true, json: async () => { throw new SyntaxError(marker); } }, /read as JSON/],
+    [{ ok: true, json: async () => null }, /usable portalUrl/],
+    ...['', 'portal', '//elsewhere.invalid', '/\\elsewhere.invalid', `javascript:void('${marker}')`,
+      'https:///elsewhere.invalid', 'http://user@example.invalid', `http://[::1::2]/${marker}`].map(portalUrl => [
+      { ok: true, json: async () => ({ portalUrl }) }, /usable portalUrl/,
+    ]),
+  ];
+  for (const [response, expected] of cases) {
+    const f = fixture(response);
+    await settle();
+    assert.equal(f.warnings.length, 1, `Expected one warning matching ${expected}`);
+    const [warning] = f.warnings[0];
+    assert.equal(f.warnings[0].length, 1, 'Do not log the config or original error as extra arguments.');
+    assert.match(warning, expected);
+    assert(!warning.includes(marker), 'Warnings must not echo the destination or original error.');
+    assert.equal(f.elements['game-portal'].getAttribute('href'), '/');
+    f.ready(); f.toggle();
+    assert.equal(f.inView(), true);
+  }
 });

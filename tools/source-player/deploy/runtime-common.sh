@@ -44,17 +44,50 @@ normalize_base_url() {
     printf '%s\n' "$nflblitz_base_url"
 }
 
+valid_portal_url() {
+    case "$1" in
+        *[![:graph:]]*|*\\*|//*) return 1 ;;
+        /*) return 0 ;;
+        [Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*)
+            nflblitz_authority=${1#*://}
+            nflblitz_authority=${nflblitz_authority%%[/?#]*}
+            printf '%s\n' "$nflblitz_authority" | awk '
+                /^[A-Za-z0-9._~-]+(:[0-9]+)?$/ || /^\[[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*\](:[0-9]+)?$/ {
+                    if (match($0, /:[0-9]+$/) && substr($0, RSTART + 1) + 0 > 65535) exit 1
+                    exit 0
+                }
+                { exit 1 }
+            '
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+portal_config_json() {
+    nflblitz_portal_url=${PORTAL_URL:-/}
+    if ! valid_portal_url "$nflblitz_portal_url"; then
+        printf '%s\n' 'Invalid PORTAL_URL: use an ASCII root-relative path or explicit HTTP(S) URL without credentials, whitespace or backslashes.' >&2
+        return 1
+    fi
+    nflblitz_portal_json_url=$(printf '%s' "$nflblitz_portal_url" | sed 's/"/\\"/g') || return 1
+    printf '{"portalUrl":"%s"}\n' "$nflblitz_portal_json_url"
+}
+
 render_nginx_config() {
     nflblitz_prefix=$(normalize_base_url) || return 1
     nflblitz_runtime=$(runtime_directory)
     if [ "$(grep -c '^[[:space:]]*# BASE_URL_BEGIN$' "$1")" != 1 ] ||
        [ "$(grep -c '^[[:space:]]*# BASE_URL_END$' "$1")" != 1 ] ||
-       [ "$(grep -c '@RUNTIME_DIR@' "$1")" != 6 ]; then
+       [ "$(grep -c '^[[:space:]]*location = /runtime-config\.json {$' "$1")" != 1 ] ||
+       [ "$(grep -c '@RUNTIME_DIR@' "$1")" != 7 ]; then
         printf '%s\n' 'Invalid nginx runtime template.' >&2
         return 1
     fi
     awk -v prefix="$nflblitz_prefix" -v runtime="$nflblitz_runtime" '
         { gsub(/@RUNTIME_DIR@/, runtime) }
+        /^[[:space:]]*location = \/runtime-config\.json \{$/ {
+            sub(/\/runtime-config\.json/, prefix "runtime-config.json")
+        }
         /^[[:space:]]*# BASE_URL_BEGIN$/ {
             if (prefix == "/") { print; next }
             skip = 1

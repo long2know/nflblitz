@@ -128,6 +128,47 @@ SPA/index fallback**. A double-prefixed URL is not accepted. The healthcheck
 normalizes the same value and checks build-info, the data manifest and Core
 WASM at the configured prefix on internal8080.
 
+## Runtime PORTAL_URL
+
+In an image that includes the **Portal** link, it is available before Start and
+defaults to `/` on the browser's current origin when `PORTAL_URL` is unset or
+empty. For instance, `/nflblitz/` on `games.long2know.com` links to the site's
+root, not back to the game. `BASE_URL` controls where the game is served, not
+where Portal links.
+
+Set `PORTAL_URL` at container creation to a root-relative path (starting with
+one `/`) or an explicit `http://` or `https://` URL. Query strings and fragments
+are supported. Use an ASCII URL (encode non-ASCII path/query characters and use
+ASCII/punycode for hostnames), without credentials, whitespace or backslashes.
+Unsupported schemes, relative paths, and missing or unsupported host/port
+forms fail startup. The browser checks finer URL syntax before applying the
+destination. For non-404 HTTP errors, request/JSON failures, or an unusable
+destination, it keeps the default link and warns in the browser console
+without logging the URL. A missing config (HTTP 404) is expected on static
+previews and does not trigger a warning.
+The value is served to visitors as no-store JSON under the game prefix; do not
+put secrets in it. The game files are not changed.
+
+For `docker run`, add `-e 'PORTAL_URL=https://games.example.org/catalog?from=blitz#arcade'`.
+For Compose, add `PORTAL_URL: '/catalog?from=blitz#arcade'` under the service's
+`environment`, or use an override file with either supplied Compose example:
+
+```yaml
+services:
+  game:
+    environment:
+      PORTAL_URL: "${PORTAL_URL-}"
+```
+
+```sh
+PORTAL_URL='/catalog?from=blitz#arcade' docker compose --env-file /dev/null \
+  -f compose.yaml -f compose.portal.yaml up -d --force-recreate game
+```
+
+Save the override as `compose.portal.yaml` and set `DOCKER_DATA` as above.
+Recreate the container to change the value; no image rebuild is required.
+Older images with `BASE_URL` support do not gain `PORTAL_URL` merely by setting it.
+
 ## HTTPS proxy alongside other games
 
 **For the user's prefix-preserving proxy**, keep the public prefix intact,
@@ -217,10 +258,16 @@ The publisher owns registry transfer, source promotion and publication.
 ```sh
 NFLBLITZ_TEST_WORKSPACE="$PWD/.checks" \
 python3 -B tools/source-player/deploy/test_deployment.py ConfigurationTests RuntimeBaseUrlTests
+NFLBLITZ_TEST_WORKSPACE="$PWD/.checks" \
+python3 -B tools/source-player/deploy/test_portal.py
+node --test tools/source-player/view-controls.test.mjs
 ```
 
 The asset-free tests cover Compose, normalization/rejection, real runtime
 template mutation, safe private-directory handling and staging modes/inventory.
+The Portal checks also cover the actual startup validation, JSON round-trip,
+root and prefixed HTTP routing (with local nginx), and link behavior independent
+of game readiness. This asset-free probe is not container or gameplay acceptance.
 For an owned live endpoint, set `NFLBLITZ_TEST_URL` (including its base path) and
 `NFLBLITZ_TEST_INVENTORY` to the exact staged receipt, then run `ImageHttpTests`
 for all served file hashes/MIME, headers, HEAD, ranges, redirects and404.
